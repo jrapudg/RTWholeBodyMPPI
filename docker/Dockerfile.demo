@@ -1,0 +1,42 @@
+# Headless, CPU-only demo image for Whole-Body MPPI (ICRA 2025), MuJoCo simulation part.
+#
+# The upstream Dockerfile_go1 (ROS Noetic + ocs2 + pinocchio + casadi + Unitree SDK) is the
+# development image for the Gazebo / Unitree Go1 hardware interface; it is kept untouched and
+# not needed here. The MPPI controller itself (legged_mppi/) is pure Python on MuJoCo 3.1.6.
+#
+# Build (from the repository root):
+#   docker build -f docker/Dockerfile.demo -t osrr/jrapudg__rtwholebodymppi:demo .
+# Run all four MuJoCo tasks of the README (walk_straight, walk_octagon, big_box, stairs) plus
+# the Fig. 6 sampling ablation (direct vs cubic splines, 3 seeds); prints
+# "[demo] RESULT: PASS|FAIL" and exits 0|1:
+#   docker run --rm osrr/jrapudg__rtwholebodymppi:demo
+# Options: -e DEMO_TASKS=stairs,big_box  -e DEMO_ABLATION=0  -e DEMO_SEEDS=0,1,2
+#          -e DEMO_OUT=/out -v "$PWD/out:/out"   (CSV summaries)
+# Upstream script (viewer needs a display; here only for reference):
+#   docker run --rm -it osrr/jrapudg__rtwholebodymppi:demo python3 legged_mppi/scripts/simulate_mppi.py --task stairs
+FROM python:3.9-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    MPLBACKEND=Agg \
+    TQDM_DISABLE=1
+
+# libglfw3/libgl1: mujoco-python-viewer imports glfw at module load (simulator.py imports it).
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libglfw3 libgl1 && \
+    rm -rf /var/lib/apt/lists/*
+
+# Versions from legged_mppi/requirements.txt; numpy<2 for mujoco 3.1.6 (mid-2024);
+# pyyaml is imported by the controllers but not listed in requirements.txt.
+RUN pip install "numpy<2" "scipy<1.14" mujoco==3.1.6 mujoco-python-viewer==0.1.4 \
+    "matplotlib<3.10" tqdm==4.66.5 pyyaml pillow
+
+RUN useradd -m -u 1000 demo
+WORKDIR /home/demo/RTWholeBodyMPPI
+COPY --chown=demo:demo legged_mppi ./legged_mppi
+COPY --chown=demo:demo docker ./docker
+# A non-editable install lacks the controllers, models, configs and gaits, so use the source tree.
+ENV PYTHONPATH=/home/demo/RTWholeBodyMPPI/legged_mppi
+
+USER demo
+CMD ["python3", "docker/run_demo.py"]
