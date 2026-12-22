@@ -1,0 +1,34 @@
+# Gazebo (sim-to-sim) image for Whole-Body MPPI, headless and CPU only.
+#
+# Based on the authors' development image (see .devcontainer/devcontainer.json; same recipe as
+# Dockerfile_go1: ROS Noetic, ocs2, pinocchio, casadi, Unitree SDK). This layer builds the
+# catkin workspace of this repository, as setup_ros_ws.sh does, with at most 3 jobs.
+#
+# Build (from the repository root):
+#   docker build -f docker/Dockerfile.gazebo -t osrr/jrapudg__rtwholebodymppi:gazebo .
+# Run walk_straight and walk_octagon in Gazebo with physics slowed down so that the controller
+# keeps up; prints "[gazebo] RESULT: PASS|FAIL":
+#   docker run --rm osrr/jrapudg__rtwholebodymppi:gazebo
+# Options: -e GZ_TASKS=walk_straight -e GZ_POSE=gazebo|ekf -e GZ_RATE=100 (physics steps of
+#          1 ms per second; 1000 is real time, the upstream world uses 400)
+FROM jrapudg/whole_body_mppi:v1.0
+
+SHELL ["/bin/bash", "-c"]
+ENV ROBOT_TYPE=go1 \
+    LEGGED_WS=/home/ControlUser/legged_ctrl_ws
+
+RUN pip3 install --user --no-cache-dir "numpy<2" scipy mujoco==3.1.6 mujoco-python-viewer==0.1.4 \
+    tqdm==4.66.5 pyyaml
+
+COPY --chown=ControlUser:ControlUser . ${LEGGED_WS}/src/
+WORKDIR ${LEGGED_WS}
+RUN source /home/ControlUser/ocs2_ws/devel/setup.bash && \
+    catkin config -DCMAKE_BUILD_TYPE=Release && \
+    catkin build -j3 -p1 --no-status \
+      legged_controllers legged_gazebo legged_unitree_description legged_mppi && \
+    chmod +x src/legged_controllers/scripts/switch_controller.sh src/legged_mppi/scripts/*.py && \
+    mkdir -p src/bags
+
+ENV PYTHONPATH=${LEGGED_WS}/src/legged_mppi
+USER ControlUser
+CMD ["/bin/bash", "-c", "source devel/setup.bash && python3 src/docker/run_gazebo.py"]
